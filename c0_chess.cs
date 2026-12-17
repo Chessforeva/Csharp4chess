@@ -5,6 +5,33 @@
 // Just define variable in upper class
 //   c0_chess C0 = new c0_chess();
 //=============================================================================
+// ============================================================================
+// Review notes (dec.2026)
+// FIXED in this version (marked "fix: dec.2026" in code):
+//  - Mid(): no longer throws when length runs past the end of the string
+//    (was crashing PGN comment scan after a White move near the end of text,
+//    and NAG reading in comments such as {$1}).
+//  - c0_get_FEN(): no crash for a FEN with an en-passant square and no moves yet.
+//  - State leak: c0_get_moves_from_PGN() now resets c0_start_FEN, c0_fischer,
+//    c0_fischer_cst before parsing a new PGN (header FEN/SetUp still work).
+//    NOTE: a c0_start_FEN preset by the caller before this call is now cleared;
+//    put the FEN in the PGN header [FEN ".."] instead.
+//  - c0_PG_parseString(): in-text NAG "$n" is now translated to a comment like
+//    the NAGs inside comments (Mid(str,i,3) started at '$' and made the NAG
+//    branch dead; now Mid(str,i+1,3)).
+//
+// UNRESOLVED (left untouched on purpose, move generation is used by the short
+// move encoding, so changing it would change the encoded data):
+//  1. SERIOUS: c0_moveto() updates castling flags only for non-capturing moves.
+//     When a rook or king CAPTURES, wLRockmoved/wRRockmoved/wKingmoved (and the
+//     black ones) stay false. Result: castling may be offered without a rook,
+//     c0_get_FEN() may print K/Q/k/q rights that no longer exist, and
+//     ReplaceAll("a1","d1") can relocate an unrelated piece.
+//     Fix idea: set the flags from the origin square regardless of capture.
+//  2. c0_to_Crafty_standard(): stalemate gets "#" because
+//     c0_is_mate_to_king(color,true) skips the in-check test. Castling moves
+//     never get "+" or "#".
+// ============================================================================
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -92,7 +119,8 @@ c0_NAGs="";
 c0_Openings_define();
 }
 
-public string Mid(string s, int f, int l) { return (f<0 || l<=0 || f>=s.Length ? "" : s.Substring(f,l)); }
+public string Mid(string s, int f, int l)
+{ return (f<0 || l<=0 || f>=s.Length ? "" : s.Substring(f, Math.Min(l, s.Length-f))); }	// fix: dec.2026 (length clamped)
 public string Mid2(string s, int f) { return (f<0 || f>=s.Length ? "" : s.Substring(f)); }
 public int Asc(string s) { return (int)(s[0]); }
 public string Chr(int i) { return (""+(char)i); }
@@ -1254,7 +1282,7 @@ while(true)
  
  buf2= c0_ReplaceAll( buf2,"'","" );
  buf2= c0_ReplaceAll( buf2,Chr(34),"" );
- buf2= c0_ReplaceAll( buf2,"–","-" );
+ buf2= c0_ReplaceAll( buf2,"â€“","-" );
   
  buf3=Caps(buf2);
 
@@ -1335,7 +1363,7 @@ while(true)
    at2=InStr(urls," ");
    if(at2>=0) urls=Mid(urls,0,at2);
 
-   str2=Mid(str2,0,at) + "<a href='" + urls + "' target='blank' >link»</a>" + Mid2(str2,at +Len(urls));
+   str2=Mid(str2,0,at) + "<a href='" + urls + "' target='blank' >linkÂ»</a>" + Mid2(str2,at +Len(urls));
    }
   else break;
 }
@@ -1351,6 +1379,10 @@ return(str2);
 
 public string c0_get_moves_from_PGN(string c0_PGN_str)	// Parses PGN moves from string variable own string for chess moves...
 {
+// fix: dec.2026 - do not carry FEN/Fischer state over from the previous game
+c0_start_FEN="";
+c0_fischer=false;
+c0_fischer_cst="";
 PGN_text= c0_PGN_str;
 
 c0_PG_gettable();
@@ -1472,7 +1504,7 @@ for(i=0;i<Len(str);i++)
 
  if(c=="$")
 	{
-	 Nag= Mid(str,i,3);
+	 Nag= Mid(str,i+1,3);	// fix: dec.2026 (was i, started at '$')
 	 for(k=0; k<Len(Nag); k++)
 		{
 		c=Mid(Nag,k,1);
@@ -1882,7 +1914,7 @@ else
 
  c0_enpass7="-";
 
- if(c0_lastmovepawn>0)
+ if(c0_lastmovepawn>0 && Len(c0_moveslist)>=4)	// fix: dec.2026 (guard)
 	{
 	c0_lmove7=Mid(c0_moveslist, Len(c0_moveslist)-4, 4 );
 	c0_vert7 = Asc(Mid(c0_lmove7,1,1));
@@ -1900,6 +1932,8 @@ else
 		}
 	}
 	}
+// fix: dec.2026 - FEN with en-passant square and no moves played yet (moveslist empty)
+if(c0_lastmovepawn>0 && Len(c0_moveslist)<4) c0_enpass7 = Chr(96+c0_lastmovepawn) + (c0_sidemoves>0 ? "6" : "3");
 c0_fs1 = c0_fs1 + c0_enpass7 + " ";
 
 c0_fs1 = c0_fs1 + "0 ";		// position repeating moves....
