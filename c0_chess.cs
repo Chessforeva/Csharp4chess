@@ -6,8 +6,8 @@
 //   c0_chess C0 = new c0_chess();
 //=============================================================================
 // ============================================================================
-// Review notes (dec.2026)
-// FIXED in this version (marked "fix: dec.2026" in code):
+// Review notes (dec.2026) by Claude
+// FIXED earlier in this version (marked "fix: dec.2026" in code):
 //  - Mid(): no longer throws when length runs past the end of the string
 //    (was crashing PGN comment scan after a White move near the end of text,
 //    and NAG reading in comments such as {$1}).
@@ -20,17 +20,22 @@
 //    the NAGs inside comments (Mid(str,i,3) started at '$' and made the NAG
 //    branch dead; now Mid(str,i+1,3)).
 //
-// UNRESOLVED (left untouched on purpose, move generation is used by the short
-// move encoding, so changing it would change the encoded data):
-//  1. SERIOUS: c0_moveto() updates castling flags only for non-capturing moves.
-//     When a rook or king CAPTURES, wLRockmoved/wRRockmoved/wKingmoved (and the
-//     black ones) stay false. Result: castling may be offered without a rook,
-//     c0_get_FEN() may print K/Q/k/q rights that no longer exist, and
-//     ReplaceAll("a1","d1") can relocate an unrelated piece.
-//     Fix idea: set the flags from the origin square regardless of capture.
-//  2. c0_to_Crafty_standard(): stalemate gets "#" because
-//     c0_is_mate_to_king(color,true) skips the in-check test. Castling moves
-//     never get "+" or "#".
+// FIXED dec.2026 (marked "Fix.dec.2026" in code):
+//  1. c0_moveto(): castling flags (wKingmoved, wLRockmoved, wRRockmoved and the black
+//     ones) were updated only for NON-capturing moves. A rook or king that captured left
+//     the flags false: castling was offered without a rook, c0_get_FEN() printed
+//     rights that no longer exist and ReplaceAll("a1","d1") could move an unrelated
+//     piece. The flag blocks now run for captures too.
+//  2. c0_to_Crafty_standard(): "+"/"#" is now added to castling (O-O, O-O-O and
+//     Fischer 0-0, 0-0-0) as well, and stalemate no longer gets "#"
+//     (mate is checked only if the king is in check).
+//  3. c0_get_FEN(): castling letters now in standard order KQkq (was QKqk).
+//  4. c0_put_to_PGN(): game with Black to move first is written as "N... move".
+//  5. c0_Opening(): "[0]" castling markers are removed from the input moves
+//     (lookups with castling used to return nothing).
+// NOTE: fix 1 removes bogus castling moves from c0_get_next_moves() in affected
+// positions, so "short encoded" moves of games where a rook/king captured earlier
+// may be decoded to other moves than before. Re-encode such stored data.
 // ============================================================================
 using System;
 using System.Collections.Generic;
@@ -533,8 +538,7 @@ if(c0_draw) c0_become="";
    if(!c0_bRRockmoved && c0_convE2(c0_vert2,c0_horiz2)=="h8") c0_bRRockmoved=true;
  
   }
- else
-  {		
+ // Fix.dec.2026: the rook/king flag blocks below used to be inside "else" (non-capturing moves only)
    if(c0_figure=="R")
     {
      if(c0_color=="w")
@@ -609,7 +613,7 @@ if(c0_draw) c0_become="";
 	c0_bKingmoved=true;
 	}
     }	
-  }
+  // Fix.dec.2026: end of former else-block removed
 
  if(c0_figure=="p")		// pawn
 	{
@@ -1905,10 +1909,11 @@ if(  (c0_w00 || c0_wKingmoved || (c0_wLRockmoved && c0_wRRockmoved))  &&
      (c0_b00 || c0_bKingmoved || (c0_bLRockmoved && c0_bRRockmoved)) ) c0_fs1 = c0_fs1 + "- ";
 else
  {
-  if( !(c0_w00 || c0_wKingmoved) && !c0_wLRockmoved ) c0_fs1 = c0_fs1 + "Q";
+  // Fix.dec.2026: standard FEN order K Q k q (was Q K q k)
   if( !(c0_w00 || c0_wKingmoved) && !c0_wRRockmoved ) c0_fs1 = c0_fs1 + "K";
-  if( !(c0_b00 || c0_bKingmoved) && !c0_bLRockmoved ) c0_fs1 = c0_fs1 + "q";
+  if( !(c0_w00 || c0_wKingmoved) && !c0_wLRockmoved ) c0_fs1 = c0_fs1 + "Q";
   if( !(c0_b00 || c0_bKingmoved) && !c0_bRRockmoved ) c0_fs1 = c0_fs1 + "k";
+  if( !(c0_b00 || c0_bKingmoved) && !c0_bLRockmoved ) c0_fs1 = c0_fs1 + "q";
   c0_fs1 = c0_fs1 + " ";
  }
 
@@ -2149,6 +2154,8 @@ if( Len(c0_PGN_ret)>0 ) c0_PGN_ret = c0_PGN_ret +  CR;
 c07_gaj=0;
 c07_col="b";
 c0_i7=0;
+// Fix.dec.2026: game starting with Black to move (e.g. FEN) - first move is Black's, numbered "N..."
+if( c0_sidemoves<0 ) { c07_col="w"; c07_gaj++; }
 
 while( c0_i7< Len(c0_moves_str) )
  {
@@ -2168,6 +2175,7 @@ else { c07_col="w"; c07_gaj++; }
  if( Len(c0_move9)>0 )
 	{
 	if( c07_col=="w" ) c0_PGN_ret = c0_PGN_ret + Str(c07_gaj) + ". ";
+	else if( c0_i7<8 ) c0_PGN_ret = c0_PGN_ret + Str(c07_gaj) + "... ";	// Fix.dec.2026
 	c0_PGN_ret = c0_PGN_ret + c0_move9 + " ";
 	}
 else { c0_errflag=true; break; }
@@ -2216,6 +2224,13 @@ public string c0_to_Crafty_standard(string c0_move,string c0_color47)
 	{
 	c0_fischer_cstl_move(c0_move,false);
 	c0_sidemoves=-c0_sidemoves;
+	// Fix.dec.2026: castling gives check/mate too
+	c0_color49="w";
+	if(c0_color47=="w") c0_color49="b";
+	if( c0_is_check_to_king( c0_color49 ) )
+		{
+		if( c0_is_mate_to_king( c0_color49, true ) ) c0_ret9 = c0_ret9 + "#"; else c0_ret9 = c0_ret9 + "+";
+		}
 	return c0_ret9;
 	}
 
@@ -2300,12 +2315,17 @@ public string c0_to_Crafty_standard(string c0_move,string c0_color47)
 
 		c0_ret9 = c0_ret9 + Mid(c0_move,2,2); 
 		if( Len(c0_become_from_engine)>0 ) c0_ret9 = c0_ret9 + "=" + c0_become_from_engine;
+		}
 
+		// Fix.dec.2026: check/mate suffix moved out of the else-branch so O-O / O-O-O get it too;
+		// mate is tested only when the king is in check (stalemate no longer gets "#")
 		c0_color49="w";
 		if(c0_color47=="w") c0_color49="b";
 
+		if( c0_is_check_to_king( c0_color49 ) )
+		{
 		if( c0_is_mate_to_king( c0_color49, true ) ) c0_ret9 = c0_ret9 + "#";
-		else if( c0_is_check_to_king( c0_color49 ) ) c0_ret9 = c0_ret9 + "+";
+		else c0_ret9 = c0_ret9 + "+";
 		}
        }
    }
@@ -2643,6 +2663,8 @@ string c0_retdata, c0_mvs, c0_s, c0_c, c0_ECO, c0_kf, c0_NMoves, c0_OName, c0_op
 int c0_i, c0_j, c0_pt, c0_nm;
 
 c0_retdata="";
+
+c0_fmoves=c0_ReplaceAll(c0_fmoves,"[0]","");	// Fix.dec.2026: castling markers made the lookup fail
 
 c0_mvs="";
 c0_s="";
